@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>BrainRod Idle</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{
+  margin:0;
+  font-family:sans-serif;
+  background:linear-gradient(180deg,#111,#222);
+  color:#fff;
+  text-align:center;
+}
+h1{margin:10px 0}
+#stats{display:flex;justify-content:space-around;font-size:14px}
+#lane{
+  margin:15px auto;
+  width:95%;
+  height:90px;
+  background:#333;
+  border-radius:10px;
+  overflow:hidden;
+  position:relative;
+  border:2px solid #555;
+}
+.rod{
+  width:60px;
+  height:60px;
+  border-radius:12px;
+  position:absolute;
+  top:15px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  font-weight:bold;
+  cursor:pointer;
+}
+button{
+  margin:5px;
+  padding:10px 15px;
+  background:#444;
+  color:white;
+  border:none;
+  border-radius:8px;
+}
+button:hover{background:#666}
+.hidden{display:none}
+.panel{
+  background:#222;
+  margin:10px;
+  border-radius:10px;
+  padding:10px;
+  max-height:220px;
+  overflow:auto;
+}
+#event{color:#ff5;font-weight:bold}
+
+/* エフェクト */
+@keyframes pulse{
+  0%{transform:scale(1)}
+  50%{transform:scale(1.15)}
+  100%{transform:scale(1)}
+}
+@keyframes rainbow{
+  0%{filter:hue-rotate(0deg)}
+  100%{filter:hue-rotate(360deg)}
+}
+</style>
+</head>
+<body>
+
+<h1>🧠 BrainRod Idle</h1>
+
+<div id="stats">
+  <div>💰 <span id="money">0</span></div>
+  <div>📦 <span id="cap">50</span></div>
+  <div>✖ <span id="mult">1.00</span></div>
+</div>
+
+<div id="event"></div>
+<div id="tutorial"></div>
+
+<div id="lane"></div>
+
+<button onclick="combine()">🧪 合成</button>
+<button onclick="toggleDex()">📘 図鑑</button>
+<button onclick="toggleInv()">📦 所持</button>
+<button onclick="useGodUpgrade()">🌈 神研究</button>
+
+<div id="dex" class="panel hidden"></div>
+<div id="inventory" class="panel hidden"></div>
+
+<script>
+/* ===== データ ===== */
+let money=200
+let multiplier=1
+let capacity=50
+let rods={}
+let seen={}
+let tutorialStep=0
+let eventActive=false
+let godStep=0
+
+const rarities={
+  Common:{price:5,income:1,color:"#f5c542"},
+  Rare:{price:50,income:10,color:"#c45cff"},
+  Epic:{price:300,income:60,color:"#4cc3ff"},
+  Legendary:{price:2000,income:400,color:"#ffd700"},
+  Mythic:{price:15000,income:3000,color:"#ff4c4c"},
+  God:{price:100000,income:20000,color:"linear-gradient(45deg,#ff0,#f0f,#0ff)"}
+}
+
+const rodIcons={
+  Common:["🧠","📘","✏️","📄","🔋"],
+  Rare:["📱","🧪","💡","🎮","🖥️"],
+  Epic:["🐉","⚙️","🔮","🚀","🧬"],
+  Legendary:["👑","⚔️","🏆","🛡️","📜"],
+  Mythic:["🔥","🌌","☄️","🧿","🩸"],
+  God:["🌈","👁️","🌀","✨","♾️"]
+}
+
+const godUpgrades=[
+  {need:1,cost:500000,mult:1,cap:100},
+  {need:3,cost:2000000,mult:3,cap:300},
+  {need:5,cost:10000000,mult:8,cap:1000}
+]
+
+/* ===== セーブ ===== */
+function save(){
+  localStorage.setItem("BrainRodSave",
+    JSON.stringify({money,multiplier,capacity,rods,seen,godStep})
+  )
+}
+function load(){
+  const d=JSON.parse(localStorage.getItem("BrainRodSave"))
+  if(!d) return
+  money=d.money
+  multiplier=d.multiplier
+  capacity=d.capacity
+  rods=d.rods
+  seen=d.seen
+  godStep=d.godStep||0
+}
+load()
+
+/* ===== UI ===== */
+const moneyEl=document.getElementById("money")
+const capEl=document.getElementById("cap")
+const multEl=document.getElementById("mult")
+const lane=document.getElementById("lane")
+const dex=document.getElementById("dex")
+const inventory=document.getElementById("inventory")
+const eventEl=document.getElementById("event")
+const tutorialEl=document.getElementById("tutorial")
+
+function updateUI(){
+  moneyEl.textContent=Math.floor(money)
+  capEl.textContent=capacity
+  multEl.textContent=multiplier.toFixed(2)
+}
+updateUI()
+
+/* ===== チュートリアル ===== */
+function tutorialNext(){
+  const msgs=[
+    "ロッドをクリックして購入！",
+    "放置でお金が増える",
+    "同じロッド10個で合成",
+    "Godは研究に使える"
+  ]
+  tutorialEl.textContent=msgs[tutorialStep]||""
+  tutorialStep++
+}
+tutorialNext()
+
+/* ===== レア抽選 ===== */
+function rollRarity(){
+  const r=Math.random()
+  if(eventActive){
+    if(r<0.35)return"Common"
+    if(r<0.65)return"Rare"
+    if(r<0.85)return"Epic"
+    if(r<0.95)return"Legendary"
+    if(r<0.99)return"Mythic"
+    return"God"
+  }else{
+    if(r<0.60)return"Common"
+    if(r<0.85)return"Rare"
+    if(r<0.95)return"Epic"
+    if(r<0.985)return"Legendary"
+    if(r<0.998)return"Mythic"
+    return"God"
+  }
+}
+
+/* ===== ロッド生成 ===== */
+function spawnRod(){
+  const rarity=rollRarity()
+  const index=Math.floor(Math.random()*5)+1
+  const base=rarities[rarity]
+  const price=Math.floor(base.price*(1.13**index))
+
+  const icons=rodIcons[rarity]
+  const icon=icons[index%icons.length]
+
+  const rod=document.createElement("div")
+  rod.className="rod"
+  rod.innerHTML=`<div style="font-size:26px">${icon}</div><div style="font-size:10px">${index}</div>`
+
+  if(rarity==="God"){
+    rod.style.background=base.color
+    rod.style.animation="pulse .6s infinite, rainbow 2s linear infinite"
+  }else{
+    rod.style.background=base.color
+  }
+  if(rarity==="Epic") rod.style.animation="pulse 1s infinite"
+  if(rarity==="Legendary") rod.style.boxShadow="0 0 25px gold"
+  if(rarity==="Mythic") rod.style.boxShadow="0 0 30px red"
+
+  lane.appendChild(rod)
+
+  let x=0
+  const move=setInterval(()=>{
+    x+=2
+    rod.style.left=x+"px"
+    if(x>lane.clientWidth){
+      rod.remove()
+      clearInterval(move)
+    }
+  },20)
+
+  rod.onclick=()=>{
+    const total=Object.values(rods).reduce((a,b)=>a+b,0)
+    if(money>=price && total<capacity){
+      money-=price
+      const key=`${rarity}_${index}`
+      rods[key]=(rods[key]||0)+1
+      seen[key]=true
+      rod.remove()
+      tutorialNext()
+      updateUI()
+    }
+  }
+
+  setTimeout(()=>rod.remove(),6000)
+}
+
+/* ===== 収益 ===== */
+setInterval(()=>{
+  let income=0
+  for(const k in rods){
+    const[r,i]=k.split("_")
+    income+=rarities[r].income*(1.10**i)*rods[k]
+  }
+  money+=income*multiplier*(eventActive?2:1)
+  updateUI()
+},1000)
+
+/* ===== 合成 ===== */
+function combine(){
+  for(const k in rods){
+    if(rods[k]>=10){
+      rods[k]-=10
+      const[r,i]=k.split("_")
+      rods[`${r}_${+i+1}`]=(rods[`${r}_${+i+1}`]||0)+1
+      multiplier+=0.05
+      capacity+=5
+      alert("合成成功！")
+      updateUI()
+      return
+    }
+  }
+  alert("合成できるロッドがありません")
+}
+
+/* ===== 図鑑 ===== */
+function toggleDex(){
+  dex.innerHTML="<b>📘 図鑑</b><br><br>"
+  for(const k in seen){
+    const[r,i]=k.split("_")
+    const icon=rodIcons[r][i%rodIcons[r].length]
+    dex.innerHTML+=`${icon} ${r} ${i}<br>`
+  }
+  dex.classList.toggle("hidden")
+}
+
+/* ===== インベントリ＋売却 ===== */
+function toggleInv(){
+  inventory.innerHTML="<b>📦 所持ロッド</b><br><br>"
+  for(const k in rods){
+    const[r,i]=k.split("_")
+    const icon=rodIcons[r][i%rodIcons[r].length]
+    const sell=Math.floor(rarities[r].price*(1.13**i)*0.5)
+    inventory.innerHTML+=`
+      ${icon} ${r} ${i} × ${rods[k]}
+      <br>
+      <button onclick="sellOne('${k}')">1個売る (+${sell})</button><br><br>
+    `
+  }
+  inventory.innerHTML+=`<hr><button onclick="sellAll()">🗑 全部売る</button>`
+  inventory.classList.toggle("hidden")
+}
+function sellOne(key){
+  if(!rods[key])return
+  const[r,i]=key.split("_")
+  const sell=Math.floor(rarities[r].price*(1.13**i)*0.5)
+  rods[key]--
+  if(rods[key]<=0) delete rods[key]
+  money+=sell
+  updateUI()
+  toggleInv()
+}
+function sellAll(){
+  let total=0
+  for(const k in rods){
+    const[r,i]=k.split("_")
+    total+=Math.floor(rarities[r].price*(1.13**i)*0.5)*rods[k]
+  }
+  rods={}
+  money+=total
+  alert("売却 +" + total)
+  updateUI()
+  toggleInv()
+}
+
+/* ===== God研究 ===== */
+function countGod(){
+  let t=0
+  for(const k in rods) if(k.startsWith("God_")) t+=rods[k]
+  return t
+}
+function useGodUpgrade(){
+  if(godStep>=godUpgrades.length){alert("完了済み");return}
+  const g=godUpgrades[godStep]
+  if(countGod()<g.need||money<g.cost){alert("条件不足");return}
+  let need=g.need
+  for(const k in rods){
+    if(k.startsWith("God_")&&need>0){
+      const u=Math.min(rods[k],need)
+      rods[k]-=u
+      need-=u
+    }
+  }
+  money-=g.cost
+  multiplier+=g.mult
+  capacity+=g.cap
+  godStep++
+  alert("🌈 神研究完了！")
+  updateUI()
+}
+
+/* ===== イベント ===== */
+setInterval(()=>{
+  eventActive=true
+  eventEl.textContent="🔥 EVENT TIME 🔥"
+  setTimeout(()=>{
+    eventActive=false
+    eventEl.textContent=""
+  },30000)
+},180000)
+
+/* ===== 開始 ===== */
+setInterval(spawnRod,2000)
+setInterval(save,5000)
+</script>
+
+</body>
+</html>
